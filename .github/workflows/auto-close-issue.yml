@@ -1,0 +1,57 @@
+# GitHub Actions: Tự động đóng issue liên kết khi Pull Request được merge
+name: Auto-close linked issues on PR merge
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  issues: write
+
+jobs:
+  close-issues:
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Close linked issues
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const body = pr.body || '';
+            const regex = /(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)\s+#(\d+)/gi;
+            const handled = new Set();
+            let match;
+
+            while ((match = regex.exec(body)) !== null) {
+              const issueNumber = parseInt(match[1], 10);
+              if (handled.has(issueNumber)) continue;
+              handled.add(issueNumber);
+
+              const { data: issue } = await github.rest.issues.get({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issueNumber
+              });
+
+              if (issue.state !== 'closed') {
+                await github.rest.issues.update({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: issueNumber,
+                  state: 'closed'
+                });
+              }
+
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issueNumber,
+                body: `Đã hoàn thành và tự động đóng qua Pull Request #${pr.number} (${pr.title}).`
+              });
+              core.info(`Closed linked issue #${issueNumber} via PR #${pr.number}`);
+            }
+
+            if (handled.size === 0) {
+              core.info(`PR #${pr.number} không có từ khóa đóng issue nào.`);
+            }
